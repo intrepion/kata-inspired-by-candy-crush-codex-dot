@@ -41,6 +41,27 @@ test('keyboard, hints, swaps, help and campaign controls', async()=>{
   const cell=(i:number)=>query('[data-cell="'+i+'"]')!;
   const saved=()=>JSON.parse(memory.get(SAVE_KEY)!);
   const start=createGame(0), [a,b]=availableMoves(start)[0]!;
+  const heard:number[]=[];
+  let contexts=0;
+  const gain={gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};
+  class AudioMock {
+   currentTime=0; destination={};
+   constructor(){contexts++;}
+   async resume(){}
+   createGain(){return gain;}
+   createOscillator(){return {frequency:{setValueAtTime:(hz:number)=>heard.push(hz),exponentialRampToValueAtTime(){}},connect:()=>gain,start(){},stop(){}};}
+  }
+  vi.stubGlobal('AudioContext',AudioMock);
+  query('#sound')!.emit('click');
+  expect(saved().sound).toBe(true);
+  expect(query('#sound')!.attrs['aria-pressed']).toBe('true');
+  expect(heard).toEqual([520]);
+  query('#sound')!.emit('click');
+  expect(saved().sound).toBe(false);
+  expect(heard).toEqual([520]);
+  query('#sound')!.emit('click');
+  expect(heard).toEqual([520,520]);
+  expect(contexts).toBe(1);
   expect(ui.nodes.filter(n=>n.dataset.cell!==undefined)).toHaveLength(64);
   query('#hint')!.emit('click');
   expect(cell(a).attrs.class.split(' ')).toContain('hint');
