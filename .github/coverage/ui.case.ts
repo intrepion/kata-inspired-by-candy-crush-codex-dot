@@ -1,8 +1,10 @@
 import {test,expect,vi} from 'vitest';
 import {availableMoves,createGame,evaluate} from '../../src/engine';
 import {SAVE_KEY} from '../../src/save';
+import campaign from '../../docs/campaign-simulation.json';
 
-function setup(raw?:string){
+function setup(raw?:string, {reduced=true, storageDenied=false}={}){
+ const animate = vi.fn();
  const memory=new Map<string,string>(), events=new Map<string,Function>();
  if(raw)memory.set(SAVE_KEY,raw);
  let markup=""; let nodes:Element[]=[];let active:Element|null=null;
@@ -11,13 +13,14 @@ function setup(raw?:string){
   constructor(public tag:string,attrs=''){for(const m of attrs.matchAll(/([\w-]+)="([^"]*)"/g))this.attrs[m[1]]=m[2];
    for(const k of ['cell','piece','stage'])if(this.attrs['data-'+k]!==undefined)this.dataset[k]=this.attrs['data-'+k];}
   get id(){return this.attrs.id;}
-  getBoundingClientRect(){return {x:0,y:0,height:20};}
+  getBoundingClientRect(){const index=Number(this.dataset.cell ?? 0);return {x:index%8*20,y:Math.floor(index/8)*20,height:20};}
+  querySelector(s:string){return s==='svg'&&this.dataset.piece!==undefined?{animate}:null;}
   addEventListener(k:string,f:Function){this.handlers.set(k,f);}
   emit(k:string,x={}){this.handlers.get(k)?.({target:this,preventDefault:vi.fn(),...x});}
-  focus(){active=this;}
+  focus(){if(this.dataset.cell===undefined||!nodes.find(n=>n.tag==='main')?.inert)active=this;}
   setPointerCapture(id:number){this.attrs.captured=String(id);}
-  contains(x:Element|null){return x?.id==='close';}
-  querySelectorAll(){return nodes.filter(n=>n.id==='close');}
+  contains(x:Element|null){return x!==null&&this.querySelectorAll().includes(x);}
+  querySelectorAll(){const id=this.attrs.class?.includes('result')?'continue':'close';return nodes.filter(n=>n.id===id);}
   set innerHTML(raw:string){markup=raw;nodes=[...raw.matchAll(/<(header|main|section|div|a|button)\b([^>]*)>/g)].map(m=>new Element(m[1],m[2]));}
  }
  const root=new Element('div');
@@ -29,9 +32,9 @@ function setup(raw?:string){
   return nodes.find(n=>m?n.attrs[m[1]]===m[2]:n.tag===s)??null;
  }
  vi.stubGlobal('document',{querySelector:query,querySelectorAll:(s:string)=>nodes.filter(n=>n.attrs[s.slice(1,-1)]!==undefined),getElementById:(id:string)=>query('#'+id),get activeElement(){return active;},addEventListener:(k:string,f:Function)=>events.set(k,f)});
- vi.stubGlobal('localStorage',{getItem:(k:string)=>memory.get(k)??null,setItem:(k:string,v:string)=>memory.set(k,v)});
- vi.stubGlobal('matchMedia',()=>({matches:true}));vi.useFakeTimers();
- return {memory,events,query,get nodes(){return nodes;},get active(){return active;},get markup(){return markup;}};
+ vi.stubGlobal('localStorage',{getItem:(k:string)=>{if(storageDenied)throw new Error('Storage denied');return memory.get(k)??null;},setItem:(k:string,v:string)=>{if(storageDenied)throw new Error('Storage denied');memory.set(k,v);}});
+ vi.stubGlobal('matchMedia',()=>({matches:reduced}));vi.useFakeTimers();
+ return {animate,memory,events,query,get nodes(){return nodes;},get active(){return active;},get markup(){return markup;}};
 }
 test('keyboard, hints, swaps, help and campaign controls', async()=>{
  vi.resetModules();
@@ -136,4 +139,115 @@ test.each([{level:0,won:false},{level:0,won:true},{level:5,won:true}])(
     expect(saved.game.level).toBe(won?1:0);
    }
   }finally{vi.useRealTimers();vi.unstubAllGlobals();}
+});
+
+test('advances the campaign by clicking documented solutions with motion enabled', async()=>{
+ vi.resetModules();
+ const ui=setup(undefined,{reduced:false});
+ try {
+  await import('../../src/main');
+  const cell=(i:number)=>ui.query('[data-cell="'+i+'"]')!;
+  ui.query('.brand')!.emit('click');
+  expect(ui.query('main')!.inert).toBe(true);
+  expect(ui.active?.id).toBe('close');
+  cell(0).emit('click');
+  expect(cell(0).attrs['aria-selected']).toBe('false');
+  ui.events.get('keydown')!({key:'Escape'});
+  expect(ui.query('main')!.inert).toBe(false);
+  cell(7).focus();
+  cell(7).emit('keydown',{key:'ArrowRight'});
+  expect(ui.active).toBe(cell(7));
+  cell(0).emit('click');
+  expect(cell(0).attrs['aria-selected']).toBe('true');
+  cell(0).emit('click');
+  expect(cell(0).attrs['aria-selected']).toBe('false');
+  cell(0).emit('click');
+  cell(63).emit('click');
+  expect(cell(0).attrs['aria-selected']).toBe('false');
+  expect(cell(63).attrs['aria-selected']).toBe('true');
+  cell(63).emit('click');
+  for(const [a,b] of campaign[0].path){
+   cell(a).emit('click');
+   cell(b).emit('click');
+   await vi.runAllTimersAsync();
+  }
+  const saved=JSON.parse(ui.memory.get(SAVE_KEY)!);
+  expect(saved.game.status).toBe('won');
+  expect(saved.unlocked).toBe(1);
+  expect(ui.active?.id).toBe('continue');
+  const firstFrames=ui.animate.mock.calls.map(([frames])=>frames[0]);
+  expect(firstFrames).toEqual(expect.arrayContaining([expect.objectContaining({opacity:0}),expect.objectContaining({opacity:1})]));
+
+  const tab=(shiftKey=false)=>{
+   const preventDefault=vi.fn();
+   ui.events.get('keydown')!({key:'Tab',shiftKey,preventDefault});
+   expect(preventDefault).toHaveBeenCalledOnce();
+  };
+  ui.query('#restart')!.focus();
+  tab();
+  expect(ui.active?.id).toBe('continue');
+  tab(true);
+  expect(ui.active?.id).toBe('continue');
+  ui.query('#restart')!.focus();
+  tab(true);
+  expect(ui.active?.id).toBe('continue');
+  tab();
+  expect(ui.active?.id).toBe('continue');
+  ui.query('#continue')!.emit('click');
+  expect(ui.markup).toContain('Clear glaze');
+  for(const [offset,route] of campaign.slice(1).entries()){
+   if(offset===2)expect(ui.markup).toContain('Make specials');
+   for(const [a,b] of route.path){
+    cell(a).emit('click');
+    cell(b).emit('click');
+    await vi.runAllTimersAsync();
+   }
+   expect(ui.active?.id).toBe('continue');
+   if(offset===4)break;
+   ui.query('#continue')!.emit('click');
+  }
+  expect(ui.markup).toContain('Borough brilliant!');
+ }finally{vi.useRealTimers();vi.unstubAllGlobals();}
+});
+
+test('storage denial keeps the board playable and reports that it cannot save', async()=>{
+ vi.resetModules();
+ const ui=setup(undefined,{storageDenied:true});
+ try {
+  await import('../../src/main');
+  expect(ui.markup).toContain('Saving unavailable in this browser.');
+  const [a,b]=availableMoves(createGame())[0]!;
+  ui.query('[data-cell="'+a+'"]')!.emit('click');
+  ui.query('[data-cell="'+b+'"]')!.emit('click');
+  await vi.runAllTimersAsync();
+  expect(ui.markup).toContain('Saving unavailable in this browser.');
+  expect(ui.markup).toContain('MOVES LEFT');
+  expect(ui.memory.size).toBe(0);
+ }finally{vi.useRealTimers();vi.unstubAllGlobals();}
+});
+
+test('keeps a blocker in place and retains help focus while a turn settles', async()=>{
+ vi.resetModules();
+ const game=createGame(2);
+ const blocked=game.board.findIndex(({block},i)=>block&&i%8!==7&&!game.board[i+1].block);
+ expect(blocked).toBeGreaterThanOrEqual(0);
+ const ui=setup(JSON.stringify({version:1,unlocked:2,game,sound:false}));
+ try {
+  await import('../../src/main');
+  const cell=(i:number)=>ui.query('[data-cell="'+i+'"]')!;
+  const first=cell(blocked);
+  const adjacent=cell(blocked+1);
+  first.emit('pointerdown',{clientX:10,clientY:10,pointerId:1});
+  first.emit('pointerup',{clientX:50,clientY:10});
+  expect(cell(blocked).attrs['aria-label']).toBe(first.attrs['aria-label']);
+  expect(cell(blocked+1).dataset.piece).toBe(adjacent.dataset.piece);
+  expect(ui.markup).toContain('Meringue stays put.');
+  ui.query('.brand')!.emit('click');
+  expect(ui.query('#close')).toBeNull();
+  ui.query('#help')!.emit('click');
+  expect(ui.active?.id).toBe('close');
+  await vi.runAllTimersAsync();
+  expect(ui.active).toBe(ui.query('#close'));
+  expect(JSON.parse(ui.memory.get(SAVE_KEY)!).game).toEqual(game);
+ }finally{vi.useRealTimers();vi.unstubAllGlobals();}
 });

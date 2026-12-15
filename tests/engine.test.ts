@@ -461,3 +461,23 @@ describe("review regressions: precise blast footprints", () => {
     expect(t.frames[1].board[18].block).toBe(1);
   });
 });
+
+it("chains a prism when a stripe catches it without swapping the prism", () => {
+  const g = pair("row", "column");
+  g.board[24].sweet = { color: "berry", special: "prism", id: 25 };
+  const turn = attemptSwap(g, 27, 28);
+  expect(turn.valid).toBe(true);
+  const hits = new Set(turn.frames.find((frame) => frame.hits.length)!.hits);
+  expect(hits.has(24)).toBe(true);
+  const rainbow = g.board
+    .map((cell, index) => ({ index, color: cell.sweet?.color }))
+    .filter(
+      ({ index, color }) => color === "mint" && !cross(28).includes(index),
+    );
+  expect(rainbow.length).toBeGreaterThan(0);
+  expect(rainbow.every(({ index }) => hits.has(index))).toBe(true);
+});
+
+it("reports unsupported campaign stages", () => {
+  expect(() => createGame(STAGES.length)).toThrow("Unknown stage");
+});
