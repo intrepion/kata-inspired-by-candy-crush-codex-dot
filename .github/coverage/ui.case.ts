@@ -193,6 +193,9 @@ test('advances the campaign by clicking documented solutions with motion enabled
   expect(ui.active?.id).toBe('continue');
   tab();
   expect(ui.active?.id).toBe('continue');
+  ui.query('#help')!.emit('click');
+  ui.events.get('keydown')!({key:'Escape'});
+  expect(ui.active?.id).toBe('continue');
   ui.query('#continue')!.emit('click');
   expect(ui.markup).toContain('Clear glaze');
   for(const [offset,route] of campaign.slice(1).entries()){
@@ -237,6 +240,12 @@ test('keeps a blocker in place and retains help focus while a turn settles', asy
   const cell=(i:number)=>ui.query('[data-cell="'+i+'"]')!;
   const first=cell(blocked);
   const adjacent=cell(blocked+1);
+  const edge=cell(7);
+  edge.emit('pointerdown',{clientX:10,clientY:10,pointerId:1});
+  edge.emit('click');
+  expect(edge.attrs['aria-selected']).toBe('false');
+  edge.emit('pointerup',{clientX:50,clientY:10});
+  expect(ui.markup).not.toContain('Choose neighboring sweets.');
   first.emit('pointerdown',{clientX:10,clientY:10,pointerId:1});
   first.emit('pointerup',{clientX:50,clientY:10});
   expect(cell(blocked).attrs['aria-label']).toBe(first.attrs['aria-label']);
@@ -244,6 +253,11 @@ test('keeps a blocker in place and retains help focus while a turn settles', asy
   expect(ui.markup).toContain('Meringue stays put.');
   ui.query('.brand')!.emit('click');
   expect(ui.query('#close')).toBeNull();
+  const next=cell(blocked+1);
+  next.emit('pointerdown',{clientX:10,clientY:10,pointerId:2});
+  expect(next.attrs.captured).toBeUndefined();
+  next.emit('keydown',{key:'Enter'});
+  expect(next.attrs['aria-selected']).toBe('false');
   ui.query('#help')!.emit('click');
   expect(ui.active?.id).toBe('close');
   await vi.runAllTimersAsync();

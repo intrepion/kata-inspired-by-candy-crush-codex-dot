@@ -11,6 +11,7 @@ import {
   findRuns,
   objectiveProgress,
   STAGES,
+  type Color,
   type Game,
   type Special,
 } from "../src/engine";
@@ -26,7 +27,7 @@ function board(): Game {
   g.seed = 123456;
   return g;
 }
-function color(g: Game, ids: number[], value = COLORS[0]): void {
+function color(g: Game, ids: number[], value: Color = COLORS[0]): void {
   for (const i of ids) g.board[i].sweet!.color = value;
 }
 function line(length: number): Game {
@@ -480,4 +481,26 @@ it("chains a prism when a stripe catches it without swapping the prism", () => {
 
 it("reports unsupported campaign stages", () => {
   expect(() => createGame(STAGES.length)).toThrow("Unknown stage");
+});
+
+it("adds a free reshuffle frame when a settled turn leaves no legal move", () => {
+  const g = board();
+  g.board[2].sweet!.color = g.board[10].sweet!.color;
+  color(g, [0, 1, 10], "citrus");
+  g.seed = 9990;
+  expect(findRuns(g.board)).toEqual([]);
+  expect(availableMoves(g)).toContainEqual([2, 10]);
+
+  const turn = attemptSwap(g, 10, 2);
+  expect(turn.valid).toBe(true);
+  expect(turn.game.moves).toBe(g.moves - 1);
+  expect(turn.message).toBe("Freshly shuffled — no move spent.");
+  expect(turn.frames.at(-1)).toEqual({
+    board: turn.game.board,
+    hits: [],
+    label: "No moves? A free reshuffle!",
+    score: turn.game.score,
+  });
+  expect(findRuns(turn.game.board)).toEqual([]);
+  expect(availableMoves(turn.game).length).toBeGreaterThan(0);
 });
